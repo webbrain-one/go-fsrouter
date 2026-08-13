@@ -15,6 +15,8 @@ var (
 
 	paramRegexSingle = regexp.MustCompile(`\[([a-zA-Z0-9]+)\]`)
 	paramRegexNested = regexp.MustCompile(`\[\.\.\.([a-zA-Z0-9]+)\]`)
+	paramRegexOptional = regexp.MustCompile(`\[\[(\.\.\.)([a-zA-Z0-9]+)\]\]`)
+	paramRegexOptionalNested = regexp.MustCompile(`\/\[\[(\.\.\.)([a-zA-Z0-9]+)\]\]`)
 )
 
 type Preset struct {
@@ -49,8 +51,9 @@ func New(rootDir string, preset Preset) *FSRouter {
 }
 
 type RouteParam struct {
-	Name   string
-	Nested bool
+	Name     string
+	Nested   bool
+	Optional bool
 }
 
 type Route struct {
@@ -106,18 +109,34 @@ func (fsr FSRouter) LoadRoutes() ([]Route, error) {
 
 func (fsr FSRouter) parseRoute(path string) Route {
 	paramNames := []RouteParam{}
+	seenParams := make(map[string]bool)
 
-	allParamMatches := paramRegex.FindAllStringSubmatch(path, -1)
+	// Handle optional catch-all segments first
+	for _, paramMatch := range paramRegexOptional.FindAllStringSubmatch(path, -1) {
+		if !seenParams[paramMatch[2]] {
+			seenParams[paramMatch[2]] = true
+			paramNames = append(paramNames, RouteParam{
+				Name:     paramMatch[2],
+				Nested:   true,
+				Optional: true,
+			})
+		}
+	}
 
-	for _, paramMatch := range allParamMatches {
-		paramNames = append(paramNames, RouteParam{
-			Name:   paramMatch[2],
-			Nested: strings.HasPrefix(paramMatch[1], "..."),
-		})
+	// Handle regular and nested segments
+	for _, paramMatch := range paramRegex.FindAllStringSubmatch(path, -1) {
+		if !seenParams[paramMatch[2]] {
+			seenParams[paramMatch[2]] = true
+			paramNames = append(paramNames, RouteParam{
+				Name:   paramMatch[2],
+				Nested: strings.HasPrefix(paramMatch[1], "..."),
+			})
+		}
 	}
 
 	// apply route replacement using the current preset
 	route := "/" + path
+	route = paramRegexOptionalNested.ReplaceAllString(route, fsr.Preset.WildcardReplacement)
 	route = paramRegexSingle.ReplaceAllString(route, fsr.Preset.NamedParamReplacement)
 	route = paramRegexNested.ReplaceAllString(route, fsr.Preset.WildcardReplacement)
 
